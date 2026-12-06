@@ -1,0 +1,32 @@
+id: SPL-001
+name: "SPL-001 - HTTP Method Tampering"
+description: >
+  Detects the use of dangerous HTTP methods (PUT, DELETE, TRACE,
+  CONNECT, PATCH) against the web application. Legitimate users and
+  browsers only use GET and POST. The presence of these methods
+  indicates file manipulation, WebDAV abuse, or active scanning by
+  an attacker or automated tool.
+severity: medium
+mitre:
+  - T1595   # Active Scanning
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | search method IN ("PUT","DELETE","TRACE","CONNECT","PATCH")
+  | stats count AS hits, values(uri) AS targeted_uris, values(status) AS statuses BY clientip, method
+  | eval severity="medium", technique="T1595 - HTTP Method Tampering"
+
+false_positives: >
+  Legitimate REST APIs or admin tools that use PUT/DELETE/PATCH may
+  trigger this. Whitelist known internal admin IPs if needed.
