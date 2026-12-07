@@ -1,0 +1,38 @@
+id: SPL-012
+name: "SPL-012 - Credential Stuffing (Distributed Login Failures)"
+description: >
+  Detects a distributed password attack: ten or more distinct source
+  IPs fail to authenticate on /api/login within ten minutes (30+
+  failures in total) while each IP makes only a few attempts. Botnets
+  replaying leaked credential lists spread attempts across many IPs
+  to stay below per-IP thresholds; the attack is only visible when
+  all sources are viewed together.
+severity: high
+mitre:
+  - T1110.004   # Credential Stuffing
+
+schedule:
+  cron: "*/10 * * * *"
+  earliest: "-10m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs "/api/login"
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where like(uri, "/api/login%") AND in(status,"401","403")
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | bin _time span=10m
+  | stats count AS failures, dc(clientip) AS distinct_ips, values(clientip) AS source_ips BY _time
+  | eval avg_per_ip=round(failures/distinct_ips,1)
+  | where distinct_ips>=10 AND failures>=30 AND avg_per_ip<=5
+  | eval severity="high", technique="T1110.004 - Credential Stuffing (Distributed)"
+
+false_positives: >
+  A widespread outage of the authentication backend or a broken
+  client release can make many legitimate users fail at once. Check
+  whether successful logins also dropped to zero.
