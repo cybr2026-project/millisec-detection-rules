@@ -1,0 +1,38 @@
+id: SPL-006
+name: "SPL-006 - User-Agent Rotation (Identity Masquerading)"
+description: >
+  Detects a single client IP that presents five or more distinct
+  User-Agent strings within ten minutes. A real user has one browser
+  (at most a few devices); bots rotate User-Agents so that each
+  request appears to come from a different visitor and evades
+  per-client controls. Each User-Agent may look legitimate on its own;
+  the anomaly is the combination of many identities behind one IP
+  (e.g. one host claiming to be Windows, macOS and Linux at once).
+severity: medium
+mitre:
+  - T1036   # Masquerading
+
+schedule:
+  cron: "*/10 * * * *"
+  earliest: "-10m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+) (?<bytes>\S+) \"(?<referer>[^\"]*)\" \"(?<useragent>[^\"]*)\""
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | bin _time span=10m
+  | stats dc(useragent) AS distinct_useragents, count AS requests, values(useragent) AS useragents BY _time, clientip
+  | where distinct_useragents >= 5
+  | eval severity="medium", technique="T1036 - User-Agent Rotation (Identity Masquerading)"
+
+false_positives: >
+  Many users behind one NAT address (corporate offices, mobile
+  carriers, university networks) can legitimately produce several
+  distinct User-Agents from a single IP. Whitelist known shared
+  egress IPs or raise the threshold for them.
