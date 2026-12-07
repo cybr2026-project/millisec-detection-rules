@@ -1,0 +1,40 @@
+id: SPL-013
+name: "SPL-013 - Payload-Induced Server Errors (Fuzzing)"
+description: >
+  Detects a client whose requests cause HTTP 5xx server errors (5 or
+  more, at least 30% of its requests) within five minutes while other
+  clients see almost no errors in the same window. Errors limited to
+  one source mean that source's input is breaking the application -
+  the typical footprint of fuzzing or exploit development. Comparing
+  against all other traffic separates attacks from general outages,
+  where every client receives errors.
+severity: high
+mitre:
+  - T1190   # Exploit Public-Facing Application
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where isnotnull(status)
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | bin _time span=5m
+  | eval is_err=if(tonumber(status)>=500,1,0)
+  | eventstats sum(is_err) AS global_err, count AS global_req BY _time
+  | stats sum(is_err) AS ip_errors, count AS ip_requests, values(uri) AS uris, first(global_err) AS global_err, first(global_req) AS global_req BY _time, clientip
+  | eval ip_err_ratio=round(ip_errors/ip_requests,2), others_err_ratio=round((global_err-ip_errors)/max(global_req-ip_requests,1),3)
+  | where ip_errors>=5 AND ip_err_ratio>=0.3 AND others_err_ratio<0.05
+  | eval severity="high", technique="T1190 - Payload-Induced Server Errors (Fuzzing)"
+
+false_positives: >
+  A bug triggered only by one legitimate client (unusual browser,
+  broken mobile app version). Review the URIs involved.
