@@ -101,12 +101,13 @@ def main():
     args = parser.parse_args()
 
     load_env_file()
-    host = os.environ.get("SPLUNK_HOST", "").rstrip("/")
-    token = os.environ.get("SPLUNK_TOKEN", "")
-    app = os.environ.get("SPLUNK_APP", "search")
-    verify_tls = os.environ.get("SPLUNK_VERIFY_TLS", "false").lower() == "true"
-    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "")
+    # .strip() removes stray spaces/newlines that easily sneak into pasted secrets
+    host = os.environ.get("SPLUNK_HOST", "").strip().rstrip("/")
+    token = os.environ.get("SPLUNK_TOKEN", "").strip()
+    app = os.environ.get("SPLUNK_APP", "search").strip() or "search"
+    verify_tls = os.environ.get("SPLUNK_VERIFY_TLS", "false").strip().lower() == "true"
+    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
     if not args.dry_run and (not host or not token):
         sys.exit("ERROR: SPLUNK_HOST and SPLUNK_TOKEN must be set (env vars or .env file).")
