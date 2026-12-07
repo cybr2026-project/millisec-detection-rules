@@ -1,0 +1,37 @@
+id: SPL-002
+name: "SPL-002 - Data Exfiltration (Large Outbound Volume)"
+description: >
+  Detects a single client IP that downloads an abnormally large
+  volume of data from the web application in a short window. Unlike
+  request-flood detection (which counts requests), this rule sums the
+  response bytes, catching bulk data theft or mass scraping that can
+  be achieved with only a few large responses. Internal/proxy IP
+  ranges are excluded to reduce false positives.
+severity: high
+mitre:
+  - T1030   # Data Transfer Size Limits
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+) (?<bytes>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | bin _time span=5m
+  | stats sum(bytes) AS total_bytes, count AS requests, dc(uri) AS distinct_paths BY _time, clientip
+  | eval total_MB=round(total_bytes/1048576,2)
+  | where total_bytes > 1048576
+  | eval severity="high", technique="T1030 - Data Exfiltration (Large Outbound Volume)"
+
+false_positives: >
+  Legitimate bulk downloads (software updates, large media files) or
+  internal monitoring tools may trigger this. Tune the threshold and
+  whitelist known high-volume clients as needed.
