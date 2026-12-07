@@ -1,0 +1,36 @@
+id: SPL-005
+name: "SPL-005 - Missing User-Agent (Scripted Client)"
+description: >
+  Detects a client IP that sends three or more requests without a
+  User-Agent header (or with an empty / implausibly short one) within
+  five minutes. All browsers and legitimate bots identify themselves;
+  a missing User-Agent indicates scripts, exploit kits or scanners
+  deliberately hiding their identity. Complements tool-signature
+  rules, which cannot match a User-Agent that is absent.
+severity: medium
+mitre:
+  - T1595   # Active Scanning
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+) (?<bytes>\S+) \"(?<referer>[^\"]*)\" \"(?<useragent>[^\"]*)\""
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | where useragent="-" OR useragent="" OR len(useragent) < 5
+  | bin _time span=5m
+  | stats count AS hits, values(uri) AS targeted_uris, values(useragent) AS useragents, values(status) AS statuses BY _time, clientip
+  | where hits >= 3
+  | eval severity="medium", technique="T1595 - Missing User-Agent (Scripted Client)"
+
+false_positives: >
+  Some health checks, IoT devices or poorly written internal scripts
+  omit the User-Agent. Whitelist their source IPs if they cause noise.
