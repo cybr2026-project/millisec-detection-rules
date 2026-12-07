@@ -1,0 +1,36 @@
+id: SPL-003
+name: "SPL-003 - Oversized URI (Exploit Payload)"
+description: >
+  Detects requests with an abnormally long URI (over 300 characters).
+  Legitimate URLs are short; very long URIs often carry exploit
+  payloads, encoded shellcode, buffer overflow attempts or long
+  injection strings (e.g. JNDI/Log4Shell). The rule measures length
+  rather than content, so it catches payloads that signature-based
+  rules miss. Internal/proxy IPs are excluded to avoid duplicates.
+severity: high
+mitre:
+  - T1190   # Exploit Public-Facing Application
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | eval uri_length=len(uri)
+  | where uri_length > 300
+  | stats count AS hits, max(uri_length) AS longest_uri, values(status) AS statuses BY clientip
+  | eval severity="high", technique="T1190 - Exploit Public-Facing Application (Oversized URI)"
+
+false_positives: >
+  Some legitimate applications use long query strings (tracking
+  parameters, encoded state). Raise the threshold or whitelist
+  specific paths if needed.
