@@ -1,0 +1,47 @@
+name: Deploy Splunk Rules
+
+# Runs automatically when rules, the deploy script or this workflow change on main.
+# Can also be started manually from the Actions tab (workflow_dispatch).
+# Pull requests do NOT trigger it: the runner lives on the Splunk server.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rules/splunk/**"
+      - "scripts/deploy_splunk.py"
+      - "requirements.txt"
+      - ".github/workflows/deploy-splunk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deployments at the same time.
+concurrency:
+  group: splunk-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Validate and deploy rules to Splunk
+    runs-on: [self-hosted, splunk]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python environment
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -r requirements.txt
+
+      - name: Validate rule files (dry run)
+        run: .venv/bin/python scripts/deploy_splunk.py --dry-run
+
+      - name: Deploy rules to Splunk via REST API
+        env:
+          SPLUNK_HOST: ${{ secrets.SPLUNK_HOST }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: .venv/bin/python scripts/deploy_splunk.py
