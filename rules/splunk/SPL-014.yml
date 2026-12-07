@@ -1,0 +1,64 @@
+id: SPL-014
+name: "SPL-014 - Multi-Stage Attack Correlation (Risk-Based)"
+description: >
+  Risk-based correlation rule. Evaluates eleven behavioural signals
+  per request and per client - method tampering, oversized URI,
+  obfuscation, missing User-Agent, protocol anomaly, attack payload
+  signature, sensitive path probing, server errors, auth failures,
+  User-Agent rotation and 404 reconnaissance bursts - and raises an
+  alert when a single client accumulates three or more distinct
+  signal categories within one hour. Individually low/medium signals
+  become a high-confidence detection of a deliberate attack campaign
+  (recon -> payload -> evasion -> exploitation). Five or more
+  categories escalate to critical. Combines the behavioural rules of
+  this repository with the OWASP signature logic of the web SIEM.
+severity: high
+mitre:
+  - T1595   # Active Scanning
+  - T1190   # Exploit Public-Facing Application
+  - T1027   # Obfuscated Files or Information
+
+schedule:
+  cron: "*/15 * * * *"
+  earliest: "-60m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+# 60-minute window evaluated every 15 minutes: suppress repeats per IP.
+throttle:
+  fields: clientip
+  period: 1h
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<request>[^\"]*)\" (?<status>\d+) (?<bytes>\S+) \"(?<referer>[^\"]*)\" \"(?<useragent>[^\"]*)\""
+  | where isnotnull(request)
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | rex field=request "^(?<method>[A-Z]+) (?<uri>\S+) HTTP/[\d.]+$"
+  | eval sig=mvappend(
+      if(in(method,"PUT","DELETE","TRACE","CONNECT","PATCH"),"method_tampering",null()),
+      if(len(uri)>300,"oversized_uri",null()),
+      if(match(uri,"(?i)%25[0-9a-f]{2}") OR mvcount(split(uri,"%"))-1>=10,"obfuscation",null()),
+      if(useragent="-" OR len(useragent)<5,"missing_user_agent",null()),
+      if(request="" OR request="-" OR isnull(method) OR match(request,"HTTP/1\.0$"),"protocol_anomaly",null()),
+      if(match(uri,"(?i)(union.+select|<script|\.\./|%2e%2e%2f|/etc/passwd|whoami|\$\{jndi:)"),"payload_signature",null()),
+      if(match(uri,"(?i)(\.env|\.git/|wp-login|wp-admin|phpmyadmin|/admin)"),"sensitive_probe",null()),
+      if(tonumber(status)>=500,"server_error",null()),
+      if(in(status,"401","403"),"auth_failure",null()))
+  | stats values(sig) AS signals, dc(useragent) AS distinct_ua, count(eval(status="404")) AS not_found, count AS requests, min(_time) AS first_seen, max(_time) AS last_seen, values(request) AS sample_requests BY clientip
+  | eval signals=mvappend(signals, if(distinct_ua>=5,"ua_rotation",null()), if(not_found>=20,"recon_404_burst",null()))
+  | eval signal_count=mvcount(signals)
+  | where signal_count>=3
+  | eval duration_min=round((last_seen-first_seen)/60,1), first_seen=strftime(first_seen,"%F %T"), last_seen=strftime(last_seen,"%F %T"), sample_requests=mvindex(sample_requests,0,4)
+  | eval severity=if(signal_count>=5,"critical","high"), technique="Multi-Stage Attack Correlation (Risk-Based)"
+  | sort - signal_count
+  | table clientip signal_count signals requests duration_min first_seen last_seen sample_requests severity technique
+
+false_positives: >
+  Authorised vulnerability scanners (Nessus, Acunetix) and penetration
+  tests will trigger this rule by design. Whitelist their source IPs
+  during scheduled scan windows.
