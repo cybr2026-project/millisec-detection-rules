@@ -1,0 +1,50 @@
+id: SPL-015
+name: "SPL-015 - Statistical Traffic Volume Anomaly (Robust Z-Score)"
+description: >
+  Learns the web application's normal request volume per 5-minute
+  interval over the last 7 days and alerts when the latest completed
+  interval deviates strongly from it. Uses a robust z-score
+  (0.6745 * (x - median) / MAD) instead of mean and standard
+  deviation, so past attacks and logging gaps do not distort the
+  baseline. Empty intervals are excluded from the baseline, and an
+  absolute floor (100+ requests and 5x the median) prevents alerts on
+  small fluctuations of a low-traffic site. Unlike fixed per-IP flood
+  thresholds, it also catches distributed floods where every single
+  source stays low; unique_ips shows whether a spike is single-source
+  or distributed.
+severity: high
+mitre:
+  - T1498   # Network Denial of Service
+  - T1499   # Endpoint Denial of Service
+
+schedule:
+  cron: "1-59/5 * * * *"    # 1 minute after each 5-minute interval closes
+  earliest: "-7d@m"
+  latest: "@5m"             # exclude the current, incomplete interval
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) "
+  | where isnotnull(clientip)
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | bin _time span=5m
+  | stats count AS requests dc(clientip) AS unique_ips BY _time
+  | eventstats median(requests) AS med
+  | eval absdev=abs(requests-med)
+  | eventstats median(absdev) AS mad
+  | eval mad=max(mad,1), robust_z=round(0.6745*(requests-med)/mad,2)
+  | where _time >= relative_time(now(),"-5m@5m")
+  | where robust_z>3.5 AND requests>=100 AND requests>=med*5
+  | eval flood_type=if(unique_ips>=20,"distributed","single/few sources")
+  | eval severity="high", technique="T1498/T1499 - Statistical Traffic Volume Anomaly"
+  | table _time requests unique_ips flood_type med mad robust_z severity technique
+
+false_positives: >
+  Legitimate traffic surges (marketing campaigns, news coverage,
+  release announcements) and authorised load tests. The baseline
+  adapts as the surge becomes the new normal.
