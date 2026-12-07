@@ -1,0 +1,46 @@
+id: SPL-011
+name: "SPL-011 - Brute Force Followed by Successful Login"
+description: >
+  Detects a client IP that fails to authenticate on /api/login five
+  or more times and then logs in successfully, with the success
+  occurring after the first failure. This is the moment a password
+  guessing attack succeeds and the account is taken over - the most
+  critical login event. Unlike count-based brute-force rules, it
+  correlates failure with subsequent success.
+severity: critical
+mitre:
+  - T1110   # Brute Force
+  - T1078   # Valid Accounts
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-15m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+# 15-minute window evaluated every 5 minutes: suppress repeats per IP.
+throttle:
+  fields: clientip
+  period: 30m
+
+search: |
+  index=docker_logs "/api/login"
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where like(uri, "/api/login%")
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | eval outcome=case(in(status,"401","403"),"fail", status="200","success")
+  | where isnotnull(outcome)
+  | stats count(eval(outcome="fail")) AS failures, count(eval(outcome="success")) AS successes, min(eval(if(outcome="fail",_time,null()))) AS first_fail, max(eval(if(outcome="success",_time,null()))) AS last_success BY clientip
+  | where failures>=5 AND successes>=1 AND last_success>first_fail
+  | eval first_fail=strftime(first_fail,"%F %T"), last_success=strftime(last_success,"%F %T")
+  | eval severity="critical", technique="T1110 / T1078 - Brute Force Followed by Successful Login"
+
+false_positives: >
+  A legitimate user who forgets their password several times before
+  remembering it. Confirm with the user. Note: the login endpoint is
+  served on the intranet; the reverse proxy must log the real client
+  IP (X-Forwarded-For / real_ip), otherwise all users share one IP.
