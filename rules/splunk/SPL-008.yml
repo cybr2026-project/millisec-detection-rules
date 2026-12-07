@@ -1,0 +1,44 @@
+id: SPL-008
+name: "SPL-008 - Object ID Enumeration (IDOR/BOLA)"
+description: >
+  Detects a client that requests the same path with 20 or more
+  distinct numeric values of the same parameter within five minutes
+  (e.g. /profile?id=1, 2, 3 ... 30). This is how attackers harvest
+  other users' records through Insecure Direct Object Reference
+  (IDOR / OWASP API1 BOLA). The requests carry no malicious payload
+  and often return HTTP 200, so payload- and status-based rules stay
+  silent. A sequential_ratio close to 1.0 additionally indicates
+  scripted, incrementing enumeration.
+severity: high
+mitre:
+  - T1213   # Data from Information Repositories
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | rex field=uri "^(?<path>[^?]*)\?"
+  | rex field=uri max_match=0 "[?&](?<param>[A-Za-z_]+)=(?<pval>\d+)"
+  | eval pair=mvzip(param, pval, "=")
+  | mvexpand pair
+  | rex field=pair "^(?<param>[^=]+)=(?<pval>\d+)$"
+  | bin _time span=5m
+  | stats dc(pval) AS distinct_ids, min(pval) AS min_id, max(pval) AS max_id, count AS requests, values(status) AS statuses BY _time, clientip, path, param
+  | eval sequential_ratio=round(distinct_ids/(max_id-min_id+1),2)
+  | where distinct_ids >= 20
+  | eval severity="high", technique="T1213 - Object ID Enumeration (IDOR/BOLA)"
+
+false_positives: >
+  Pagination (?page=1,2,3...) on listing pages or infinite scroll can
+  produce many distinct values. Exclude parameters such as "page",
+  "offset" or "limit" if they cause noise.
