@@ -1,0 +1,37 @@
+id: SPL-004
+name: "SPL-004 - Double-Encoded / Obfuscated URI"
+description: >
+  Detects requests whose URI contains double URL-encoding (%25XX) or
+  an excessive number of percent-encoded characters (10 or more).
+  Browsers encode special characters only once; double encoding is a
+  common technique to hide injection payloads from signature-based
+  filters and WAFs. This rule complements content-based OWASP rules
+  by detecting the obfuscation itself rather than the payload.
+severity: medium
+mitre:
+  - T1027   # Obfuscated Files or Information
+
+schedule:
+  cron: "*/5 * * * *"
+  earliest: "-5m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | eval pct_count=mvcount(split(uri,"%"))-1
+  | eval double_encoded=if(match(uri,"(?i)%25[0-9a-f]{2}"),1,0)
+  | where double_encoded=1 OR pct_count>=10
+  | stats count AS hits, max(pct_count) AS max_encoded_chars, values(uri) AS sample_uris, values(status) AS statuses BY clientip
+  | eval severity="medium", technique="T1027 - Obfuscated Payload in URI"
+
+false_positives: >
+  Some applications legitimately pass encoded URLs as parameters
+  (e.g. redirect targets), which may contain %25. Whitelist such
+  paths if they cause noise.
