@@ -20,7 +20,7 @@ mitre:
 schedule:
   cron: "1-59/5 * * * *"    # 1 minute after each 5-minute interval closes
   earliest: "-7d@m"
-  latest: "@5m"             # exclude the current, incomplete interval
+  latest: "now"
 
 alert:
   type: "number of events"
@@ -38,7 +38,8 @@ search: |
   | eval absdev=abs(requests-med)
   | eventstats median(absdev) AS mad
   | eval mad=max(mad,1), robust_z=round(0.6745*(requests-med)/mad,2)
-  | where _time >= relative_time(now(),"-5m@5m")
+  | addinfo
+  | where _time = floor(info_max_time/300)*300 - 300
   | where robust_z>3.5 AND requests>=100 AND requests>=med*5
   | eval flood_type=if(unique_ips>=20,"distributed","single/few sources")
   | eval severity="high", technique="T1498/T1499 - Statistical Traffic Volume Anomaly"
