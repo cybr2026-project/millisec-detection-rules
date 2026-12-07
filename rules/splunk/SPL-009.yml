@@ -1,0 +1,46 @@
+id: SPL-009
+name: "SPL-009 - Protocol Anomaly / Non-HTTP Probing"
+description: >
+  Detects a client that sends three or more malformed or anomalous
+  HTTP request lines within ten minutes: empty requests (port scans),
+  request lines that are not valid HTTP at all (binary data, TLS
+  handshakes sent to plain HTTP, Redis/MongoDB/AMQP/SSH/RTSP probes),
+  request targets that are not a path (proxy abuse, "rtsp://...") and
+  legacy HTTP/1.0 used by old exploit scripts. Browsers never produce
+  these; scanners fingerprinting the service behind the port do.
+  The rule reads the raw request line without assuming its structure,
+  so malformed requests are not silently dropped by field extraction.
+severity: medium
+mitre:
+  - T1046   # Network Service Discovery
+
+schedule:
+  cron: "*/10 * * * *"
+  earliest: "-10m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<request>[^\"]*)\" (?<status>\d+)"
+  | where isnotnull(request)
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | eval anomaly=case(
+      request="" OR request="-", "empty_request",
+      NOT match(request, "^[A-Z]+ \S+ HTTP/\d(\.\d)?$"), "malformed_request_line",
+      match(request, "^[A-Z]+ [^/*]\S* HTTP/"), "non_path_target",
+      match(request, "HTTP/1\.0$"), "legacy_http10")
+  | where isnotnull(anomaly)
+  | bin _time span=10m
+  | stats count AS anomalies, values(anomaly) AS anomaly_types, values(request) AS sample_requests, values(status) AS statuses BY _time, clientip
+  | where anomalies >= 3
+  | eval severity="medium", technique="T1046 - Protocol Anomaly / Non-HTTP Probing"
+
+false_positives: >
+  Some load balancers, legacy monitoring agents or embedded devices
+  still use HTTP/1.0 or open bare TCP connections. Whitelist their
+  source IPs.
