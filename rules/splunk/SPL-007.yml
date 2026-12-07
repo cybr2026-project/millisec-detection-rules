@@ -1,0 +1,52 @@
+id: SPL-007
+name: "SPL-007 - Periodic Beaconing over HTTP (Jitter-Tolerant)"
+description: >
+  Detects clients that contact the web application at a regular,
+  machine-like rhythm - the behaviour of malware C2 beacons, pollers
+  and automated bots. Human traffic is bursty (near-zero gaps during
+  page loads, long idle gaps between pages); automated traffic keeps
+  a steady interval. The rule measures the median gap between a
+  client's requests and the share of gaps that fall within 0.3x-1.7x
+  of that median ("regularity"). Median-based statistics keep the
+  rule reliable when beacons use random jitter (up to ~70%) or are
+  occasionally delayed, where mean/stdev-based checks fail.
+severity: high
+mitre:
+  - T1071.001   # Application Layer Protocol: Web Protocols
+
+schedule:
+  cron: "*/15 * * * *"
+  earliest: "-60m@m"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+# Overlapping 60-minute windows would re-alert on the same beacon
+# every 15 minutes; suppress repeat alerts per client for 1 hour.
+throttle:
+  fields: clientip
+  period: 1h
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | sort 0 clientip _time
+  | streamstats current=f last(_time) AS prev_time BY clientip
+  | eval delta=_time-prev_time
+  | where isnotnull(delta)
+  | eventstats median(delta) AS med_interval BY clientip
+  | eval in_band=if(delta>=med_interval*0.3 AND delta<=med_interval*1.7, 1, 0)
+  | stats count AS beacons, median(delta) AS med_interval, sum(in_band) AS in_band_count, min(_time) AS first_seen, max(_time) AS last_seen, values(uri) AS uris BY clientip
+  | eval regularity=round(in_band_count/beacons,2), duration_min=round((last_seen-first_seen)/60,1), med_interval=round(med_interval,1)
+  | where beacons>=10 AND med_interval>=5 AND regularity>=0.7 AND duration_min>=3
+  | eval severity="high", technique="T1071.001 - Periodic Beaconing over HTTP (jitter-tolerant)"
+  | table clientip beacons med_interval regularity duration_min uris severity technique
+
+false_positives: >
+  Uptime monitors, health checkers, RSS readers and legitimate API
+  pollers request pages at fixed intervals. Whitelist their source
+  IPs or User-Agents.
