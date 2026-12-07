@@ -1,0 +1,44 @@
+id: SPL-010
+name: "SPL-010 - Traffic from Previously Unseen Country"
+description: >
+  Builds a 7-day geographic baseline of the web application's
+  visitors and raises a low-severity signal when a country appears
+  for the first time in the last hour. A new country is not an attack
+  by itself, but it is valuable context: new botnets, campaigns or
+  compromised accounts often show up as unexpected geography. The
+  signal is meant for triage and correlation (see SPL-014) rather
+  than for paging. Geo-lookup runs once per unique IP, not per
+  request, to keep the search light on a small SIEM instance.
+severity: low
+mitre:
+  - T1595   # Active Scanning
+
+# Low-severity context signal: record in Splunk, do not page Telegram.
+notify: false
+
+schedule:
+  cron: "0 * * * *"
+  earliest: "-7d@h"
+  latest: "now"
+
+alert:
+  type: "number of events"
+  comparator: "greater than"
+  threshold: 0
+
+search: |
+  index=docker_logs
+  | rex field=line "^(?<clientip>\S+) \S+ \S+ \[[^\]]+\] \"(?<method>\S+) (?<uri>\S+) [^\"]+\" (?<status>\d+)"
+  | where NOT cidrmatch("172.16.0.0/12", clientip) AND NOT cidrmatch("10.0.0.0/8", clientip) AND NOT cidrmatch("127.0.0.0/8", clientip) AND NOT cidrmatch("192.168.0.0/16", clientip)
+  | stats min(_time) AS ip_first, count AS reqs BY clientip
+  | iplocation clientip
+  | where isnotnull(Country) AND Country!=""
+  | stats min(ip_first) AS country_first_seen, sum(reqs) AS requests, dc(clientip) AS ips, values(clientip) AS sample_ips BY Country
+  | where country_first_seen >= relative_time(now(), "-60m@m")
+  | eval country_first_seen=strftime(country_first_seen, "%Y-%m-%d %H:%M:%S")
+  | eval severity="low", technique="T1595 - Traffic from Previously Unseen Country"
+
+false_positives: >
+  Expected during the first days of operation while the baseline is
+  being learned, and whenever the site gains a genuinely new audience
+  (marketing campaigns, travelling users, VPN exit nodes).
