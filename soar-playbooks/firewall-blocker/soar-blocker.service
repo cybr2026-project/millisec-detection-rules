@@ -1,0 +1,15 @@
+[Unit]
+Description=MilliSec SOAR firewall block API
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/soar-blocker/blocker.py
+Restart=always
+RestartSec=5
+User=root
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
