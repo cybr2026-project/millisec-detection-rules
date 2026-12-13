@@ -1,0 +1,18 @@
+id: QR-008
+name: "MS-QR-008: Registry Run Key Persistence"
+description: >
+  Detects a value written to a Windows Run / RunOnce registry key (Sysmon EventID 13).
+  Programs in these keys start automatically at every logon - a common malware
+  persistence method.
+severity: 6
+credibility: 8
+relevance: 9
+mitre: [T1547.001]
+enabled: true
+offense_by: log_source
+annotation: "MS-QR-008 Run Key Persistence"
+filters:
+  - [Event ID, EQany, "13"]
+  - [payloadContains, EQ, "CurrentVersion\\Run"]
+false_positives: >
+  Legitimate software that registers itself to start at logon (updaters, OneDrive, AV).

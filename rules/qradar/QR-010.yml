@@ -1,0 +1,19 @@
+id: QR-010
+name: "MS-QR-010: Discovery Command Burst"
+description: >
+  Detects 5 or more system / domain discovery commands (whoami, net, nltest,
+  ipconfig, systeminfo ...) run by the same user within 5 minutes - typical
+  hands-on-keyboard reconnaissance right after initial access.
+severity: 5
+credibility: 8
+relevance: 8
+mitre: [T1033, T1087.002, T1016, T1082]
+enabled: true
+offense_by: username
+annotation: "MS-QR-010 Discovery Burst"
+filters:
+  - [Event ID, EQany, "4688"]
+  - [Process Name, EQany, ["whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe", "systeminfo.exe", "quser.exe", "tasklist.exe", "netstat.exe", "arp.exe", "route.exe", "hostname.exe", "dsquery.exe"]]
+count: {events: 5, same: username, minutes: 5}
+false_positives: >
+  Administrators troubleshooting and IT inventory scripts. Whitelist known admin accounts.

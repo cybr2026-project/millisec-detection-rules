@@ -1,0 +1,19 @@
+id: QR-005
+name: "MS-QR-005: Encoded or Obfuscated PowerShell Command"
+description: >
+  Detects PowerShell started with an encoded command or Base64 decoding in the
+  command line (EventID 4688). Encoding is used to hide malicious scripts from
+  defenders and simple string detections.
+severity: 7
+credibility: 9
+relevance: 9
+mitre: [T1059.001, T1027]
+enabled: true
+offense_by: username
+annotation: "MS-QR-005 Encoded PowerShell"
+filters:
+  - [Event ID, EQany, "4688"]
+  - [Process Name, EQany, ["powershell.exe", "pwsh.exe"]]
+  - [Command, CONany, ["-enc", "-Enc", "-ENC", "-EncodedCommand", "FromBase64String"]]
+false_positives: >
+  Some management tools (SCCM, monitoring agents) run encoded PowerShell. Whitelist by parent process.

@@ -1,0 +1,18 @@
+id: QR-009
+name: "MS-QR-009: Scheduled Task Created via Command Line"
+description: >
+  Detects creation of a scheduled task with schtasks.exe /create (EventID 4688).
+  Attackers use scheduled tasks for persistence, privilege escalation and lateral movement.
+severity: 6
+credibility: 9
+relevance: 9
+mitre: [T1053.005]
+enabled: true
+offense_by: username
+annotation: "MS-QR-009 Scheduled Task Created"
+filters:
+  - [Event ID, EQany, "4688"]
+  - [Process Name, EQany, "schtasks.exe"]
+  - [Command, CONany, ["/create", "/Create", "/CREATE", "-create"]]
+false_positives: >
+  Software installers and administrators creating maintenance tasks.

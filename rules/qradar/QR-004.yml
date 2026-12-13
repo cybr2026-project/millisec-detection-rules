@@ -1,0 +1,17 @@
+id: QR-004
+name: "MS-QR-004: New Windows Service Installed"
+description: >
+  Detects installation of a new Windows service (System 7045, Security 4697).
+  Attackers install services for persistence and to run payloads as SYSTEM
+  (PsExec, Cobalt Strike, Metasploit).
+severity: 7
+credibility: 9
+relevance: 9
+mitre: [T1543.003, T1569.002]
+enabled: true
+offense_by: log_source
+annotation: "MS-QR-004 Service Installed"
+filters:
+  - [Event ID, EQany, ["7045", "4697"]]
+false_positives: >
+  Software installation and Windows/driver updates. Check the service name and binary path.

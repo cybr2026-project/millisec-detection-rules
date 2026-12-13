@@ -1,0 +1,18 @@
+id: QR-006
+name: "MS-QR-006: Credential Dumping Tool Execution"
+description: >
+  Detects command lines of well-known credential dumping techniques (EventID 4688):
+  Mimikatz modules, LSASS memory dump via ProcDump or comsvcs.dll MiniDump,
+  and NTDS.dit extraction with ntdsutil.
+severity: 9
+credibility: 10
+relevance: 10
+mitre: [T1003.001, T1003.003]
+enabled: true
+offense_by: username
+annotation: "MS-QR-006 Credential Dumping"
+filters:
+  - [Event ID, EQany, "4688"]
+  - [Command, CONany, ["mimikatz", "sekurlsa", "lsadump", "procdump", "comsvcs.dll", "MiniDump", "ntdsutil", "ntds.dit"]]
+false_positives: >
+  Authorized penetration tests and administrators creating memory dumps for troubleshooting.

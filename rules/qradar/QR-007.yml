@@ -1,0 +1,18 @@
+id: QR-007
+name: "MS-QR-007: Kerberoasting - RC4 Service Ticket Requested"
+description: >
+  Detects Kerberos service ticket requests (EventID 4769) that use the weak RC4
+  encryption type (0x17). Kerberoasting tools request RC4 tickets so the service
+  account password can be cracked offline.
+severity: 7
+credibility: 8
+relevance: 9
+mitre: [T1558.003]
+enabled: true
+offense_by: username
+annotation: "MS-QR-007 Kerberoasting"
+filters:
+  - [Event ID, EQany, "4769"]
+  - [payloadContains, EQ, "0x17"]
+false_positives: >
+  Legacy systems that only support RC4. Baseline and exclude them by service name.
