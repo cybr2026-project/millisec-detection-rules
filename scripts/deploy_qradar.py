@@ -40,7 +40,8 @@ import yaml
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 RULES_DIR = os.path.join(ROOT, "rules", "qradar")
 BUILD_DIR = os.path.join(ROOT, "build")
-SEP = ""  # QRadar's internal separator inside search-filter selections
+SEP = "\uE000"   # QRadar separator between field / operator / value in a search filter
+VSEP = "\uFFFD"  # QRadar separator between several values ("is any of 7045, 4697")
 UUID_NS = uuid.UUID("6f1c2a52-6d1e-4c1a-9a51-6d696c6c6973")  # namespace for stable rule UUIDs
 
 # Offense index ("Index offense based on") -> CRE offense mapping
@@ -84,8 +85,8 @@ def load_rules():
         if r["offense_by"] not in OFFENSE_TYPES:
             errors.append(f"{r['id']}: offense_by must be one of {list(OFFENSE_TYPES)}")
         for flt in r["filters"]:
-            if len(flt) != 3 or flt[1] not in OPERATORS:
-                errors.append(f"{r['id']}: bad filter {flt} (use [field, {'|'.join(OPERATORS)}, value])")
+            if len(flt) != 3 or flt[1] not in OPERATORS or flt[2] in (None, "", []):
+                errors.append(f"{r['id']}: bad filter {flt} (use [field, {'|'.join(OPERATORS)}, value or [values]])")
         c = r.get("count")
         if c and (c.get("same") not in COUNT_FIELDS or int(c.get("events", 0)) < 2
                   or int(c.get("minutes", 0)) < 1):
@@ -103,9 +104,13 @@ def link(param, label):
     return f"<a href='javascript:editParameter(\"{param[0]}\", \"{param[1]}\")' class='dynamic'>{escape(label)}</a>"
 
 
+def values(v):
+    return [str(x) for x in v] if isinstance(v, list) else [str(v)]
+
+
 def filter_test(rule):
-    sel = SEP.join(SEP.join([f, op, str(v)]) for f, op, v in rule["filters"])
-    shown = ", ".join(f"{'Event ID' if f == 'qidEventId' else f} {OPERATORS[op]} {v}"
+    sel = SEP.join(SEP.join([f, op, VSEP.join(values(v))]) for f, op, v in rule["filters"])
+    shown = ", ".join(f"{'Event ID' if f == 'qidEventId' else f} {OPERATORS[op]} {' or '.join(values(v))}"
                       for f, op, v in rule["filters"])
     text = "when the event matches " + link(("0", "1"), shown)
     return (
@@ -277,18 +282,23 @@ def main():
         sys.exit(1)
 
     # verify every rule is present in QRadar
-    names = {x["name"]: x for x in q.call("GET", "/analytics/rules", params={
-        "fields": "id,name,enabled", "filter": 'origin="USER"'})}
+    names = {}
+    for x in q.call("GET", "/analytics/rules", params={"fields": "id,name,enabled", "filter": 'origin="USER"'}):
+        names.setdefault(x["name"], []).append(x)
     failed = 0
     print("\nResult:")
     for r in rules:
-        x = names.get(r["name"])
-        if x:
+        found = names.get(r["name"], [])
+        if len(found) > 1:
+            failed += 1
+            print(f"  DUPLICATE {r['id']:7} ids={[x['id'] for x in found]}  {r['name']}")
+        elif found:
+            x = found[0]
             print(f"  OK       {r['id']:7} id={x['id']:<7} enabled={x['enabled']}  {r['name']}")
         else:
             failed += 1
             print(f"  MISSING  {r['id']:7} {r['name']}")
-    print(f"\n{len(rules) - failed} deployed, {failed} missing")
+    print(f"\n{len(rules) - failed} deployed, {failed} missing/duplicate")
     sys.exit(1 if failed else 0)
 
 
