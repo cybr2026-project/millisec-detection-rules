@@ -3,7 +3,7 @@ name: "MS-QR-001: Windows Brute Force - Multiple Failed Logons"
 description: >
   Detects 5 or more failed Windows logons (EventID 4625) for the same account
   within 5 minutes - password guessing / brute force against domain accounts.
-severity: 6
+severity: 7
 credibility: 9
 relevance: 9
 mitre: [T1110.001]
