@@ -1,0 +1,16 @@
+id: QR-003
+name: "MS-QR-003: Windows Security Log Cleared"
+description: >
+  Detects clearing of the Windows Security event log (EventID 1102).
+  Attackers clear logs to remove evidence of their activity.
+severity: 8
+credibility: 10
+relevance: 10
+mitre: [T1070.001]
+enabled: true
+offense_by: log_source
+annotation: "MS-QR-003 Security Log Cleared"
+filters:
+  - [qidEventId, EQany, "1102"]
+false_positives: >
+  Planned log maintenance by administrators. Confirm with the change calendar.
