@@ -1,0 +1,45 @@
+name: Deploy QRadar Rules
+
+# Runs automatically when QRadar rules, the deploy script or this workflow change on main.
+# Can also be started manually from the Actions tab (workflow_dispatch).
+# Pull requests do NOT trigger it: the self-hosted runner has network access to QRadar.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rules/qradar/**"
+      - "scripts/deploy_qradar.py"
+      - "requirements.txt"
+      - ".github/workflows/deploy-qradar.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two QRadar deployments at the same time.
+concurrency:
+  group: qradar-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Validate and deploy rules to QRadar
+    runs-on: [self-hosted, splunk]
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python environment
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -r requirements.txt
+
+      - name: Validate rule files (dry run)
+        run: .venv/bin/python scripts/deploy_qradar.py --dry-run
+
+      - name: Deploy rules to QRadar via REST API (extension package)
+        env:
+          QRADAR_HOST: ${{ secrets.QRADAR_HOST }}
+          QRADAR_TOKEN: ${{ secrets.QRADAR_TOKEN }}
+        run: .venv/bin/python scripts/deploy_qradar.py
