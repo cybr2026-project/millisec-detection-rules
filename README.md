@@ -12,7 +12,7 @@ One workflow, many SIEMs — the same process deploys to Splunk and QRadar.
 Resilience — if a SIEM is rebuilt, all detections are redeployed from Git in minutes.
 Architecture
 push
-REST API :8089
+REST API
 REST API
 Analyst edits rule YAML
 GitHub Repository
@@ -31,8 +31,7 @@ millisec-detection-rules/
 │   └── qradar/                           # 10 QRadar offense rules   (QR-001 … QR-010)
 ├── scripts/
 │   ├── deploy_splunk.py                  # creates / updates rules via Splunk REST API
-│   └── deploy_qradar.py                  # builds an extension package, installs it via QRadar REST API
-├── soar-playbooks/                       # SOAR playbooks (separate task)
+│   └── deploy_qradar.py                  # deploys rules via QRadar REST API
 ├── requirements.txt
 ├── .env.example                          # required variables (no real secrets)
 └── README.md
@@ -61,24 +60,28 @@ Tested = attack simulated and detection confirmed in Splunk. Validated (deploy-o
 
 QRadar Detection Coverage — 10 rules
 
-The Splunk rules watch the web tier (nginx). The QRadar rules watch the Windows / Active Directory tier (domain controller DC-01: Security log, Sysmon, PowerShell, System log). Together they cover an attack chain from initial access to covering tracks: brute force → discovery → credential theft → persistence → log clearing.
+These rules cover the Windows / Active Directory side (domain controller: Security log, Sysmon, PowerShell, System log) and follow a typical attack chain — brute force, discovery, credential theft, persistence and covering tracks.
 
-ID	Detection	Logic	MITRE ATT&CK	Severity	Offense by	Status
-QR-001	Windows Brute Force	≥5 × EventID 4625, same user, 5 min	T1110.001	7	Username	Tested ✅
-QR-002	Account Created or Added to Security Group	EventID 4720 / 4728 / 4732 / 4756	T1136.002, T1098	7	Username	Tested ✅
-QR-003	Security Log Cleared	EventID 1102	T1070.001	8	Log Source	Tested ✅
-QR-004	New Windows Service Installed	EventID 7045 (incl. qualifier form 1073748869) / 4697	T1543.003, T1569.002	7	Log Source	Fixed, re-test pending
-QR-005	Encoded / Obfuscated PowerShell	4688 + powershell.exe + -enc / FromBase64String	T1059.001, T1027	7	Username	Tested ✅
-QR-006	Credential Dumping Tool Execution	4688 command line: mimikatz, procdump, comsvcs MiniDump, ntdsutil	T1003.001, T1003.003	9	Username	Tested ✅
-QR-007	Kerberoasting (RC4 Service Ticket)	EventID 4769 + encryption type 0x17	T1558.003	7	Username	Tested ✅
-QR-008	Registry Run Key Persistence	Sysmon 13 + CurrentVersion\Run	T1547.001	6	Log Source	Tested ✅
-QR-009	Scheduled Task Created via Command Line	4688 + schtasks.exe + /create	T1053.005	6	Username	Tested ✅
-QR-010	Discovery Command Burst	≥5 recon commands (whoami, net, nltest …), same user, 5 min	T1033, T1087.002, T1016, T1082	5	Username	Tested ✅
+ID	Detection	Approach	MITRE ATT&CK	Severity	Status
+QR-001	Windows Brute Force	≥5 failed logons (4625) for one user in 5 min	T1110.001	7	Tested ✅
+QR-002	Account Created / Added to Security Group	EventID 4720, 4728, 4732, 4756	T1136.002, T1098	7	Tested ✅
+QR-003	Security Log Cleared	EventID 1102	T1070.001	8	Tested ✅
+QR-004	New Windows Service Installed	EventID 7045 / 4697	T1543.003	7	Fixed, re-test pending
+QR-005	Encoded / Obfuscated PowerShell	-enc, FromBase64String in the command line	T1059.001	7	Tested ✅
+QR-006	Credential Dumping Tool Execution	mimikatz, procdump, comsvcs MiniDump, ntdsutil	T1003	9	Tested ✅
+QR-007	Kerberoasting	Service ticket (4769) with RC4 encryption (0x17)	T1558.003	7	Tested ✅
+QR-008	Registry Run Key Persistence	Value written to a Run / RunOnce key (Sysmon 13)	T1547.001	6	Tested ✅
+QR-009	Scheduled Task Created	schtasks.exe /create	T1053.005	6	Tested ✅
+QR-010	Discovery Command Burst	≥5 recon commands (whoami, net, nltest …) by one user in 5 min	T1087, T1016, T1082	5	Tested ✅
 
-Tested = attack simulated on DC-01 and the rule confirmed in the QRadar offense's "Rules Contributing to Offense" list. QR-004 did not fire during testing: AQL analysis showed that the System log reports EventID 7045 with qualifier bits (0x40000000 + 7045 = 1073748869). The rule was fixed in Git and redeployed automatically by the pipeline.
+Tested = attack simulated on the domain controller and the rule confirmed in the QRadar offense. QR-004: the System log reports EventID 7045 as 1073748869 (qualifier bits); the rule was fixed in Git and redeployed automatically.
 
 Rule File Format
+
+Each rule is one YAML file.
+
 Splunk — rules/splunk/*.yml
+
 Field	Purpose
 id, name, description	Identity and documentation of the rule
 severity, mitre	Priority and ATT&CK technique mapping
@@ -88,59 +91,37 @@ throttle	(optional) suppress repeat alerts per field for a period
 notify	(optional) false = record in Splunk only, do not send Telegram
 search	The SPL detection logic
 false_positives	Known benign causes and tuning advice
+
 QRadar — rules/qradar/*.yml
+
 Field	Purpose
-id, name, description	Identity and documentation (written into the rule's Notes in QRadar)
-severity, credibility, relevance	Values set on the event when the rule fires
-mitre	ATT&CK technique mapping
+id, name, description	Identity and documentation of the rule
+severity, mitre	Priority and ATT&CK technique mapping
 offense_by	How offenses are grouped: username or log_source
-filters	Search-filter conditions [field, operator, value], all must match. Operators: EQ, EQany, CONany; a list of values means any of
-count	(optional) threshold: {events: N, same: username, minutes: M}
-annotation, enabled, false_positives	Event annotation, on/off switch, tuning notes
-
-Example:
-
-yaml
-filters:
-  - [Event ID, EQany, "4688"]
-  - [Process Name, EQany, ["powershell.exe", "pwsh.exe"]]
-  - [Command, CONany, ["-enc", "-EncodedCommand", "FromBase64String"]]
+filters	Conditions [field, operator, value] — all must match
+count	(optional) threshold, e.g. 5 events by the same user in 5 minutes
+false_positives	Known benign causes and tuning advice
 Design Principles
-Scheduled, not real-time. All rules run on cron schedules. On a 2-vCPU SIEM, real-time searches permanently occupy search slots; real-time alerts were observed being skipped 1,440 times a day before this was addressed.
+Scheduled, not real-time. All Splunk rules run on cron schedules. On a 2-vCPU SIEM, real-time searches permanently occupy search slots; real-time alerts were observed being skipped 1,440 times a day before this was addressed.
 Proxy-aware. Internal / Docker proxy ranges (RFC 1918, loopback) are excluded so that each request is counted once, by its real client IP.
 Robust statistics. Baselines use median and MAD instead of mean and standard deviation, so logging gaps, past attacks and delayed beacons do not distort detections (SPL-007, SPL-015).
 No blind spots from parsing. Rules that hunt malformed traffic read the raw request line instead of assuming a well-formed METHOD /path HTTP/x structure (SPL-009, SPL-014).
 Alert hygiene. Overlapping windows use throttle; low-severity context signals use notify: false and feed correlation instead of paging analysts.
-QRadar: cheap filter first. Every QRadar rule starts with an Event ID filter, so the more expensive command-line or payload checks only run on a handful of events.
-QRadar: fields verified before use. Rules use only custom properties that are populated on DC-01 events and enabled for the rule engine (checked with AQL before writing the rules).
+Cheap filter first. Every QRadar rule starts with an Event ID filter, so heavier command-line and payload checks run on only a few events.
 Deployment
 bash
 pip install -r requirements.txt
 cp .env.example .env        # fill in hosts and tokens locally — never commit .env
-python scripts/deploy_splunk.py            # or --dry-run
-python scripts/deploy_qradar.py            # or --dry-run
+python scripts/deploy_splunk.py
+python scripts/deploy_qradar.py
+Splunk — the script creates a rule if it does not exist, or updates it to match the file if it does.
+QRadar — the API has no "create rule" endpoint, so the script packs all rules into an extension package and installs it through the Extension Management API. Re-installing updates existing rules instead of creating copies.
 
-Splunk — the script creates a saved search if it does not exist, or updates it to match the file if it does (REST API /servicesNS/nobody/search/saved/searches).
+In CI, both scripts run automatically through GitHub Actions on every change to rules/splunk/ or rules/qradar/, with credentials provided by GitHub Secrets.
 
-QRadar — QRadar's API has no endpoint for creating a custom rule, so rules are delivered the way IBM ships its own content, as an extension package:
-
-rules/qradar/*.yml → rule XML (CRE format) → extension .zip
-  → POST /api/config/extension_management/extensions        (upload)
-  → POST /api/config/extension_management/extensions/{id}   (install, overwrite=true)
-  → GET  /api/analytics/rules                               (verify: OK / MISSING / DUPLICATE)
-
-Every rule has a fixed UUID derived from its ID, so re-installing updates the existing rule instead of creating a copy. A change made by hand in the QRadar UI is overwritten by the next deployment — Git stays the source of truth.
-
-CI/CD — GitHub Actions runs the matching workflow on every push to main that touches rules/splunk/** or rules/qradar/** (or the deploy script). A self-hosted runner on the Splunk server validates the files (dry run) and then deploys. Credentials come from GitHub Secrets (SPLUNK_HOST, SPLUNK_TOKEN, QRADAR_HOST, QRADAR_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).
-
-Updating a rule
-Edit the rule's YAML file in GitHub and commit.
-GitHub Actions deploys the change to the SIEM within about 30 seconds.
-Check the workflow run: every rule is reported as OK.
 Security
 API tokens and credentials are never committed. Locally they live in .env (git-ignored); in CI they are injected from GitHub Secrets.
-Workflows run only on pushes to main and on manual start, never on pull requests, and use read-only repository permissions. The self-hosted runner reaches Splunk on 127.0.0.1:8089.
-QRadar is accessed with a dedicated authorized-service token (GitHub-Rule-Deploy) that has an expiry date.
+Workflows run only on pushes to main (never on pull requests) with read-only repository permissions.
 Author
 
 Elmir — MilliSec Blue Team · SIEM / Detection Engineering
