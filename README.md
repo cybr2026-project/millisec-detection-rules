@@ -92,4 +92,100 @@ credential theft, persistence and covering tracks.
 
 | ID | Detection | Approach | MITRE ATT&CK | Severity | Status |
 |----|-----------|----------|--------------|----------|--------|
-| QR-001 | Windows Brute Force | ≥5 failed logons (4625) for one user in 5 min | T1110.001 | 7
+| QR-001 | Windows Brute Force | ≥5 failed logons (4625) for one user in 5 min | T1110.001 | 7 | Tested ✅ |
+| QR-002 | Account Created / Added to Security Group | EventID 4720, 4728, 4732, 4756 | T1136.002, T1098 | 7 | Tested ✅ |
+| QR-003 | Security Log Cleared | EventID 1102 | T1070.001 | 8 | Tested ✅ |
+| QR-004 | New Windows Service Installed | EventID 7045 / 4697 | T1543.003 | 7 | Fixed, re-test pending |
+| QR-005 | Encoded / Obfuscated PowerShell | `-enc`, `FromBase64String` in the command line | T1059.001 | 7 | Tested ✅ |
+| QR-006 | Credential Dumping Tool Execution | mimikatz, procdump, comsvcs MiniDump, ntdsutil | T1003 | 9 | Tested ✅ |
+| QR-007 | Kerberoasting | Service ticket (4769) with RC4 encryption (0x17) | T1558.003 | 7 | Tested ✅ |
+| QR-008 | Registry Run Key Persistence | Value written to a Run / RunOnce key (Sysmon 13) | T1547.001 | 6 | Tested ✅ |
+| QR-009 | Scheduled Task Created | `schtasks.exe /create` | T1053.005 | 6 | Tested ✅ |
+| QR-010 | Discovery Command Burst | ≥5 recon commands (whoami, net, nltest …) by one user in 5 min | T1087, T1016, T1082 | 5 | Tested ✅ |
+
+*Tested* = attack simulated on the domain controller and the rule confirmed in the QRadar offense.
+QR-004: the System log reports EventID 7045 as `1073748869` (qualifier bits); the rule was fixed in
+Git and redeployed automatically.
+
+---
+
+## Rule File Format
+
+Each rule is one YAML file.
+
+**Splunk** — `rules/splunk/*.yml`
+
+| Field | Purpose |
+|-------|---------|
+| `id`, `name`, `description` | Identity and documentation of the rule |
+| `severity`, `mitre` | Priority and ATT&CK technique mapping |
+| `schedule` | `cron`, `earliest`, `latest` — when it runs and which window it inspects |
+| `alert` | Trigger condition (number of results > 0) |
+| `throttle` | *(optional)* suppress repeat alerts per field for a period |
+| `notify` | *(optional)* `false` = record in Splunk only, do not send Telegram |
+| `search` | The SPL detection logic |
+| `false_positives` | Known benign causes and tuning advice |
+
+**QRadar** — `rules/qradar/*.yml`
+
+| Field | Purpose |
+|-------|---------|
+| `id`, `name`, `description` | Identity and documentation of the rule |
+| `severity`, `mitre` | Priority and ATT&CK technique mapping |
+| `offense_by` | How offenses are grouped: `username` or `log_source` |
+| `filters` | Conditions `[field, operator, value]` — all must match |
+| `count` | *(optional)* threshold, e.g. 5 events by the same user in 5 minutes |
+| `false_positives` | Known benign causes and tuning advice |
+
+---
+
+## Design Principles
+
+- **Scheduled, not real-time.** All Splunk rules run on cron schedules. On a 2-vCPU SIEM,
+  real-time searches permanently occupy search slots; real-time alerts were observed being
+  skipped 1,440 times a day before this was addressed.
+- **Proxy-aware.** Internal / Docker proxy ranges (RFC 1918, loopback) are excluded so that each
+  request is counted once, by its real client IP.
+- **Robust statistics.** Baselines use median and MAD instead of mean and standard deviation, so
+  logging gaps, past attacks and delayed beacons do not distort detections (SPL-007, SPL-015).
+- **No blind spots from parsing.** Rules that hunt malformed traffic read the raw request line
+  instead of assuming a well-formed `METHOD /path HTTP/x` structure (SPL-009, SPL-014).
+- **Alert hygiene.** Overlapping windows use `throttle`; low-severity context signals use
+  `notify: false` and feed correlation instead of paging analysts.
+- **Cheap filter first.** Every QRadar rule starts with an Event ID filter, so heavier
+  command-line and payload checks run on only a few events.
+
+---
+
+## Deployment
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env        # fill in hosts and tokens locally — never commit .env
+python scripts/deploy_splunk.py
+python scripts/deploy_qradar.py
+```
+
+- **Splunk** — the script creates a rule if it does not exist, or updates it to match the file
+  if it does.
+- **QRadar** — the API has no "create rule" endpoint, so the script packs all rules into an
+  **extension package** and installs it through the Extension Management API. Re-installing
+  updates existing rules instead of creating copies.
+
+In CI, both scripts run automatically through **GitHub Actions** on every change to
+`rules/splunk/` or `rules/qradar/`, with credentials provided by **GitHub Secrets**.
+
+---
+
+## Security
+
+- API tokens and credentials are **never** committed. Locally they live in `.env` (git-ignored);
+  in CI they are injected from GitHub Secrets.
+- Workflows run only on pushes to `main` (never on pull requests) with read-only repository
+  permissions.
+
+---
+
+## Author
+
+**Elmir** — MilliSec Blue Team · SIEM / Detection Engineering
