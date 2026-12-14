@@ -95,7 +95,7 @@ credential theft, persistence and covering tracks.
 | QR-001 | Windows Brute Force | ≥5 failed logons (4625) for one user in 5 min | T1110.001 | 7 | Tested ✅ |
 | QR-002 | Account Created / Added to Security Group | EventID 4720, 4728, 4732, 4756 | T1136.002, T1098 | 7 | Tested ✅ |
 | QR-003 | Security Log Cleared | EventID 1102 | T1070.001 | 8 | Tested ✅ |
-| QR-004 | New Windows Service Installed | EventID 7045 / 4697 | T1543.003 | 7 | Fixed, re-test pending |
+| QR-004 | New Windows Service Installed | EventID 7045 / 4697 | T1543.003 | 7 | Tested ✅ |
 | QR-005 | Encoded / Obfuscated PowerShell | `-enc`, `FromBase64String` in the command line | T1059.001 | 7 | Tested ✅ |
 | QR-006 | Credential Dumping Tool Execution | mimikatz, procdump, comsvcs MiniDump, ntdsutil | T1003 | 9 | Tested ✅ |
 | QR-007 | Kerberoasting | Service ticket (4769) with RC4 encryption (0x17) | T1558.003 | 7 | Tested ✅ |
@@ -104,8 +104,8 @@ credential theft, persistence and covering tracks.
 | QR-010 | Discovery Command Burst | ≥5 recon commands (whoami, net, nltest …) by one user in 5 min | T1087, T1016, T1082 | 5 | Tested ✅ |
 
 *Tested* = attack simulated on the domain controller and the rule confirmed in the QRadar offense.
-QR-004: the System log reports EventID 7045 as `1073748869` (qualifier bits); the rule was fixed in
-Git and redeployed automatically.
+During testing, QR-004 revealed that the System log reports EventID 7045 as `1073748869`
+(qualifier bits); the rule was fixed in Git and redeployed automatically by the pipeline.
 
 ---
 
